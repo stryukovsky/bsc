@@ -25,7 +25,6 @@ import (
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/consensus"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -571,18 +570,19 @@ func (st *stateTransition) execute() (*ExecutionResult, error) {
 		}
 	}
 	// Check clauses 4-5, subtract intrinsic gas if everything is correct
-	cost, err := IntrinsicGas(msg.Data, msg.AccessList, msg.SetCodeAuthorizations, contractCreation, rules.IsHomestead, rules.IsIstanbul, rules.IsShanghai, rules.IsAmsterdam)
-	if err != nil {
-		return nil, err
-	}
-	prior, sufficient := st.gasRemaining.Charge(cost)
-	if !sufficient {
-		return nil, fmt.Errorf("%w: have %d, want %d", ErrIntrinsicGas, st.gasRemaining.RegularGas, cost.RegularGas)
-	}
-	if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
-		t.OnGasChange(prior, st.gasRemaining.RegularGas, tracing.GasChangeTxIntrinsicGas)
-	}
+	// cost, err := IntrinsicGas(msg.Data, msg.AccessList, msg.SetCodeAuthorizations, contractCreation, rules.IsHomestead, rules.IsIstanbul, rules.IsShanghai, rules.IsAmsterdam)
+	// if err != nil {
+	// 	return nil, err
+	// }
+	// prior, sufficient := st.gasRemaining.Charge(cost)
+	// if !sufficient {
+	// 	return nil, fmt.Errorf("%w: have %d, want %d", ErrIntrinsicGas, st.gasRemaining.RegularGas, cost.RegularGas)
+	// }
+	// if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
+	// 	t.OnGasChange(prior, st.gasRemaining.RegularGas, tracing.GasChangeTxIntrinsicGas)
+	// }
 	// Gas limit suffices for the floor data cost (EIP-7623)
+	var err error = nil
 	if rules.IsPrague {
 		floorDataGas, err = FloorDataGas(rules, msg.Data, msg.AccessList)
 		if err != nil {
@@ -655,74 +655,74 @@ func (st *stateTransition) execute() (*ExecutionResult, error) {
 
 	// Record the gas used excluding gas refunds. This value represents the actual
 	// gas allowance required to complete execution.
-	peakGasUsed := st.gasUsed()
+	// peakGasUsed := st.gasUsed()
+	//
+	// // Compute refund counter, capped to a refund quotient.
+	// st.gasRemaining.Refund(st.calcRefund())
 
-	// Compute refund counter, capped to a refund quotient.
-	st.gasRemaining.Refund(st.calcRefund())
-
-	if rules.IsPrague {
-		// After EIP-7623: Data-heavy transactions pay the floor gas.
-		if used := st.gasUsed(); used < floorDataGas {
-			prior, _ := st.gasRemaining.Charge(vm.GasCosts{RegularGas: floorDataGas - used})
-			if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
-				t.OnGasChange(prior, st.gasRemaining.RegularGas, tracing.GasChangeTxDataFloor)
-			}
-		}
-		if peakGasUsed < floorDataGas {
-			peakGasUsed = floorDataGas
-		}
-	}
-	// Return gas to the user
-	st.returnGas()
+	// if rules.IsPrague {
+	// 	// After EIP-7623: Data-heavy transactions pay the floor gas.
+	// 	if used := st.gasUsed(); used < floorDataGas {
+	// 		prior, _ := st.gasRemaining.Charge(vm.GasCosts{RegularGas: floorDataGas - used})
+	// 		if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
+	// 			t.OnGasChange(prior, st.gasRemaining.RegularGas, tracing.GasChangeTxDataFloor)
+	// 		}
+	// 	}
+	// 	if peakGasUsed < floorDataGas {
+	// 		peakGasUsed = floorDataGas
+	// 	}
+	// }
+	// // Return gas to the user
+	// st.returnGas()
 
 	// Return gas to the gas pool
-	if rules.IsAmsterdam {
-		// Refund is excluded for returning
-		err = st.gp.ReturnGas(st.initialBudget.RegularGas-peakGasUsed, st.gasUsed())
-	} else {
-		// Refund is included for returning
-		err = st.gp.ReturnGas(st.gasRemaining.RegularGas, st.gasUsed())
-	}
-	if err != nil {
-		return nil, err
-	}
-	effectiveTip := msg.GasPrice
-	if rules.IsLondon {
-		baseFee, overflow := uint256.FromBig(st.evm.Context.BaseFee)
-		if overflow {
-			return nil, fmt.Errorf("invalid baseFee: %v", st.evm.Context.BaseFee)
-		}
-		effectiveTip = new(uint256.Int).Sub(msg.GasPrice, baseFee)
-	}
-
-	fee := new(uint256.Int).SetUint64(st.gasUsed())
-	fee.Mul(fee, effectiveTip)
-	// consensus engine is parlia
-	if st.evm.ChainConfig().IsInBSC() {
-		st.state.AddBalance(consensus.SystemAddress, fee, tracing.BalanceIncreaseRewardTransactionFee)
-		// add extra blob fee reward
-		if rules.IsCancun {
-			blobFee := new(big.Int).SetUint64(st.blobGasUsed())
-			blobFee.Mul(blobFee, st.evm.Context.BlobBaseFee)
-			blobFeeU256, _ := uint256.FromBig(blobFee)
-			st.state.AddBalance(consensus.SystemAddress, blobFeeU256, tracing.BalanceIncreaseRewardTransactionFee)
-		}
-	} else {
-		st.state.AddBalance(st.evm.Context.Coinbase, fee, tracing.BalanceIncreaseRewardTransactionFee)
-
-		// add the coinbase to the witness iff the fee is greater than 0
-		if rules.IsEIP4762 && fee.Sign() != 0 {
-			st.evm.AccessEvents.AddAccount(st.evm.Context.Coinbase, true, math.MaxUint64)
-		}
-	}
-	if rules.IsAmsterdam {
-		for _, log := range st.evm.StateDB.LogsForBurnAccounts() {
-			st.evm.StateDB.AddLog(log)
-		}
-	}
+	// if rules.IsAmsterdam {
+	// 	// Refund is excluded for returning
+	// 	err = st.gp.ReturnGas(st.initialBudget.RegularGas-peakGasUsed, st.gasUsed())
+	// } else {
+	// 	// Refund is included for returning
+	// 	err = st.gp.ReturnGas(st.gasRemaining.RegularGas, st.gasUsed())
+	// }
+	// if err != nil {
+	// 	return nil, err
+	// }
+	// effectiveTip := msg.GasPrice
+	// if rules.IsLondon {
+	// 	baseFee, overflow := uint256.FromBig(st.evm.Context.BaseFee)
+	// 	if overflow {
+	// 		return nil, fmt.Errorf("invalid baseFee: %v", st.evm.Context.BaseFee)
+	// 	}
+	// 	effectiveTip = new(uint256.Int).Sub(msg.GasPrice, baseFee)
+	// }
+	//
+	// fee := new(uint256.Int).SetUint64(st.gasUsed())
+	// fee.Mul(fee, effectiveTip)
+	// // consensus engine is parlia
+	// if st.evm.ChainConfig().IsInBSC() {
+	// 	st.state.AddBalance(consensus.SystemAddress, fee, tracing.BalanceIncreaseRewardTransactionFee)
+	// 	// add extra blob fee reward
+	// 	if rules.IsCancun {
+	// 		blobFee := new(big.Int).SetUint64(st.blobGasUsed())
+	// 		blobFee.Mul(blobFee, st.evm.Context.BlobBaseFee)
+	// 		blobFeeU256, _ := uint256.FromBig(blobFee)
+	// 		st.state.AddBalance(consensus.SystemAddress, blobFeeU256, tracing.BalanceIncreaseRewardTransactionFee)
+	// 	}
+	// } else {
+	// 	st.state.AddBalance(st.evm.Context.Coinbase, fee, tracing.BalanceIncreaseRewardTransactionFee)
+	//
+	// 	// add the coinbase to the witness iff the fee is greater than 0
+	// 	if rules.IsEIP4762 && fee.Sign() != 0 {
+	// 		st.evm.AccessEvents.AddAccount(st.evm.Context.Coinbase, true, math.MaxUint64)
+	// 	}
+	// }
+	// if rules.IsAmsterdam {
+	// 	for _, log := range st.evm.StateDB.LogsForBurnAccounts() {
+	// 		st.evm.StateDB.AddLog(log)
+	// 	}
+	// }
 	return &ExecutionResult{
 		UsedGas:    st.gasUsed(),
-		MaxUsedGas: peakGasUsed,
+		MaxUsedGas: 0,
 		Err:        vmerr,
 		ReturnData: ret,
 	}, nil

@@ -243,15 +243,15 @@ func postExecution(ctx context.Context, config *params.ChainConfig, block *types
 func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, blockTime uint64, tx *types.Transaction, evm *vm.EVM, receiptProcessors ...ReceiptProcessor) (receipt *types.Receipt, err error) {
 	// Add timing measurement
 	var result *ExecutionResult
-	if tx.Gas() > largeTxGasLimit {
-		start := time.Now()
-		defer func() {
-			if result != nil && result.UsedGas > largeTxGasLimit {
-				elapsed := time.Since(start)
-				log.Info("LargeTX execution time", "block", blockNumber, "tx", tx.Hash(), "gasUsed", result.UsedGas, "elapsed", elapsed)
-			}
-		}()
-	}
+	// if tx.Gas() > largeTxGasLimit {
+	// 	start := time.Now()
+	// 	defer func() {
+	// 		if result != nil && result.UsedGas > largeTxGasLimit {
+	// 			elapsed := time.Since(start)
+	// 			log.Info("LargeTX execution time", "block", blockNumber, "tx", tx.Hash(), "gasUsed", result.UsedGas, "elapsed", elapsed)
+	// 		}
+	// 	}()
+	// }
 
 	if hooks := evm.Config.Tracer; hooks != nil {
 		if hooks.OnTxStart != nil {
