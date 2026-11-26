@@ -35,10 +35,13 @@ contract Counter {
     function createAsset(bytes32 salt) external returns (IAssetCAS20) {
         bytes memory params = abi.encode(AssetParams(1, "My Asset", "MYA", msg.sender, 18));
 
-        bytes[] memory initCalls = new bytes[](1);
+        bytes[] memory initCalls = new bytes[](2);
         initCalls[0] = abi.encodeCall(IAssetCAS20.grantRole, (MINT_ROLE, msg.sender));
+        initCalls[1] = abi.encodeCall(IAssetCAS20.mint, (msg.sender, 100 ether));
 
         address result = IFactoryCAS20(cas20FactoryAddress).createCAS20(0, salt, params, initCalls);
+        IAssetCAS20 wrappedResult = IAssetCAS20(result);
+        require(100 ether == wrappedResult.balanceOf(msg.sender));
         return IAssetCAS20(result);
     }
 }
