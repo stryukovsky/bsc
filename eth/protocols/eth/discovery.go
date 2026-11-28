@@ -36,22 +36,43 @@ func (e enrEntry) ENRKey() string {
 	return "eth"
 }
 
+// ENRUpdater keeps the local eth ENR entry in sync with chain head events.
+type ENRUpdater struct {
+	shutdownCh chan struct{}
+	doneCh     chan struct{}
+}
+
+// NewENRUpdater creates an updater to be started with StartENRUpdater.
+func NewENRUpdater() *ENRUpdater {
+	return &ENRUpdater{
+		shutdownCh: make(chan struct{}),
+		doneCh:     make(chan struct{}),
+	}
+}
+
+// Stop waits for the updater to exit and unsubscribe from chain events.
+func (upd *ENRUpdater) Stop() {
+	close(upd.shutdownCh)
+	<-upd.doneCh
+}
+
 // StartENRUpdater starts the `eth` ENR updater loop, which listens for chain
 // head events and updates the requested node record whenever a fork is passed.
-func StartENRUpdater(chain *core.BlockChain, ln *enode.LocalNode) {
+func (upd *ENRUpdater) StartENRUpdater(chain *core.BlockChain, ln *enode.LocalNode) {
 	var newHead = make(chan core.ChainHeadEvent, 10)
 	sub := chain.SubscribeChainHeadEvent(newHead)
 
 	ln.Set(currentENREntry(chain))
 	go func() {
+		defer close(upd.doneCh)
 		defer sub.Unsubscribe()
 		for {
 			select {
+			case <-upd.shutdownCh:
+				return
 			case <-newHead:
 				ln.Set(currentENREntry(chain))
 			case <-sub.Err():
-				// Would be nice to sync with Stop, but there is no
-				// good way to do that.
 				return
 			}
 		}

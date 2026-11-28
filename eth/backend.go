@@ -148,7 +148,8 @@ type Ethereum struct {
 	networkID     uint64
 	netRPCService *ethapi.NetAPI
 
-	p2pServer *p2p.Server
+	p2pServer  *p2p.Server
+	enrUpdater *eth.ENRUpdater
 
 	lock sync.RWMutex // Protects the variadic fields (e.g. gas price and etherbase)
 
@@ -979,8 +980,6 @@ func (s *Ethereum) updateFilterMapsHeads() {
 }
 
 func (s *Ethereum) setupDiscovery() error {
-	eth.StartENRUpdater(s.blockchain, s.p2pServer.LocalNode())
-
 	// Add eth nodes from DNS.
 	dnsclient := dnsdisc.NewClient(dnsdisc.Config{})
 	if len(s.config.EthDiscoveryURLs) > 0 {
@@ -1033,6 +1032,8 @@ func (s *Ethereum) setupDiscovery() error {
 		s.discmix.AddSource(iter)
 	}
 
+	s.enrUpdater = eth.NewENRUpdater()
+	s.enrUpdater.StartENRUpdater(s.blockchain, s.p2pServer.LocalNode())
 	return nil
 }
 
@@ -1057,6 +1058,9 @@ func (s *Ethereum) Stop() error {
 	s.filterMaps.Stop()
 	s.txPool.Close()
 	s.miner.Close()
+	if s.enrUpdater != nil {
+		s.enrUpdater.Stop()
+	}
 	s.blockchain.Stop()
 	s.engine.Close()
 

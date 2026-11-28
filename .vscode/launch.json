@@ -11,6 +11,15 @@
             "args": ["-test.run", "^TestCAS20TokenDispatch$", "-test.v"]
         },
         {
+            "name": "p2p: TestServerDiscoveryV4TwoNodes",
+            "type": "go",
+            "request": "launch",
+            "mode": "test",
+            "program": "${workspaceFolder}/p2p",
+            "cwd": "${workspaceFolder}/p2p",
+            "args": ["-test.run", "^TestServerDiscoveryV4TwoNodes$", "-test.v"]
+        },
+        {
             "name": "geth: local dev node",
             "type": "go",
             "request": "launch",

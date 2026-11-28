@@ -629,6 +629,61 @@ func TestServerDiscoveryV5FailureRollsBackV4(t *testing.T) {
 	srv.Stop()
 }
 
+func TestServerDiscoveryV4TwoNodes(t *testing.T) {
+	start := func(bootnodes []*enode.Node) *Server {
+		t.Helper()
+		srv := &Server{Config: Config{
+			PrivateKey:     newkey(),
+			DiscAddr:       "127.0.0.1:0",
+			NoDial:         true,
+			DiscoveryV4:    true,
+			BootstrapNodes: bootnodes,
+			Logger:         testlog.Logger(t, log.LvlTrace),
+		}}
+		if err := srv.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return srv
+	}
+
+	first := start(nil)
+	defer first.Stop()
+	second := start([]*enode.Node{first.Self()})
+	defer second.Stop()
+
+	for i, pair := range []struct {
+		server *Server
+		want   enode.ID
+	}{
+		{first, second.Self().ID()},
+		{second, first.Self().ID()},
+	} {
+		println("Start discovery from perspective of %d", i+1)
+		it := pair.server.DiscoveryV4().RandomNodes()
+		found := make(chan bool, 1)
+		go func(want enode.ID) {
+			for it.Next() {
+				if it.Node().ID() == want {
+					found <- true
+					return
+				}
+			}
+			found <- false
+		}(pair.want)
+
+		select {
+		case ok := <-found:
+			if !ok {
+				t.Fatalf("node %s did not discover %s", pair.server.Self().ID(), pair.want)
+			}
+		case <-time.After(30 * time.Second):
+			it.Close()
+			t.Fatalf("timed out waiting for node %s to discover %s", pair.server.Self().ID(), pair.want)
+		}
+		it.Close()
+	}
+}
+
 func listenFakeAddr(network, laddr string, remoteAddr net.Addr) (net.Listener, error) {
 	l, err := net.Listen(network, laddr)
 	if err == nil {
